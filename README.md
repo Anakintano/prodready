@@ -1,36 +1,47 @@
+<div align="center">
+
 # ProdReady
+
+**Audit any repository for production readiness. One score, twelve rules and a concrete fix for every finding.**
 
 [![CI](https://github.com/hearty22/prodready/actions/workflows/ci.yml/badge.svg)](https://github.com/hearty22/prodready/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/@hearty22/prodready)](https://www.npmjs.com/package/@hearty22/prodready)
+[![npm downloads](https://img.shields.io/npm/dm/@hearty22/prodready)](https://www.npmjs.com/package/@hearty22/prodready)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Node](https://img.shields.io/badge/node-%3E%3D22-5fa04e)](package.json)
 
-Audit a repository for production readiness.
+[npm](https://www.npmjs.com/package/@hearty22/prodready) · [Case study](https://escalantefacundo-portfolio.vercel.app/en/proyectos/prodready) · [GitHub Action](#github-action)
 
-ProdReady reads a project, checks the files and commands that matter for shipping, and returns one score with a list of fixes. It runs locally and in CI. No server, no account, no telemetry.
+<img src="docs/preview.svg" alt="ProdReady CLI showing a weighted production-readiness score and security findings" width="760" />
 
-> Status: v0.1.0. Twelve deterministic rules. Expect the rule set to grow.
+</div>
 
-## Why
+## Why ProdReady?
 
-Production readiness lives in a dozen places: CI config, tests, lockfiles, Dockerfiles, security policy, dependency updates. Small teams check a few of those and forget the rest.
+Production readiness lives in a dozen places: CI config, tests, lockfiles, Dockerfiles, a security policy, dependency updates. Small teams check a few of those and forget the rest.
 
-ProdReady gives you one report and a score you can put on a PR. Each finding explains the problem and the fix.
+ProdReady reads a repository, checks what matters before shipping and returns **one score with a list of fixes**. It runs locally and in CI. No server, no account, no telemetry.
 
-## Install
+- **12 deterministic rules** across build, tests, docs, operations and security.
+- **Actionable findings**: every failure explains the problem and the fix.
+- **Three output formats**: terminal, Markdown and JSON.
+- **GitHub Action**: posts or updates a PR comment and fails below `--fail-under`.
+- **Zero config**: works on Node, Python, Rust and Go repositories.
+
+## Quick start
 
 ```bash
+# In a project
 pnpm add -D @hearty22/prodready
 pnpm exec prodready .
-```
 
-Or run it without installing:
-
-```bash
+# Or without installing
 pnpm dlx @hearty22/prodready .
 ```
 
 Requires Node.js 22 or newer.
 
-## Usage
+## CLI usage
 
 ```bash
 prodready [path] [options]
@@ -43,8 +54,6 @@ prodready [path] [options]
 | `--help`                              | Show usage.                                             |
 | `--version`                           | Show the version.                                       |
 
-Examples:
-
 ```bash
 prodready .
 prodready ./service --format json
@@ -52,7 +61,7 @@ prodready . --format markdown
 prodready . --fail-under 80
 ```
 
-Sample output:
+### Sample output
 
 ```text
 ProdReady v0.1.0
@@ -64,26 +73,25 @@ ProdReady v0.1.0
 - Operate      n/a    (no rules)
 ✓ Docs        12/12  (100%)
 
-✓ README has content
-✓ License file
-✓ Dependency lockfile
-✓ CI workflow
-- Docker build context
-    No Dockerfile found; .dockerignore check skipped.
-✓ Automated tests
-- Dockerfile hardening
-    No Dockerfile found; image checks skipped.
-✓ No obvious secrets
-✗ Dependency audit in CI
-    No dependency audit step found in CI.
-    fix: Run pnpm audit, npm audit, pip-audit, cargo audit, or govulncheck in CI.
-✗ Security policy
-    No SECURITY.md found.
-    fix: Add a security policy with a private reporting channel.
-✓ No committed env files
-✗ Dependency updates
-    No automated dependency update config found.
-    fix: Add Dependabot or Renovate to keep dependencies current.
+✓ Build
+    Dependency lockfile
+    CI workflow
+    Automated tests
+    No obvious secrets
+    No committed env files
+- Operate
+    Docker build context
+    Dockerfile hardening
+✗ Security
+    Dependency audit in CI
+        No dependency audit step found in CI.
+        fix: Run pnpm audit, npm audit, pip-audit, cargo audit, or govulncheck in CI.
+    Security policy
+        No SECURITY.md found.
+        fix: Add a security policy with a private reporting channel.
+    Dependency updates
+        No automated dependency update config found.
+        fix: Add Dependabot or Renovate to keep dependencies current.
 
 Score: 78/100
 7 passed, 0 warnings, 3 failed, 2 skipped
@@ -111,9 +119,7 @@ jobs:
           fail-under: 80
 ```
 
-The action runs the committed `dist/cli.js` with Node 22, writes a Markdown report, posts or updates a PR comment, and fails when the score is below `fail-under`. It needs `pull-requests: write` to comment.
-
-The action runs on GitHub-hosted runners. It does not need a self-hosted runner or a server.
+The Action runs the committed `dist/cli.js` on Node 22, generates a Markdown report, posts or updates a PR comment and exits non-zero when the score is below `fail-under`. It needs `pull-requests: write` to comment and runs on GitHub-hosted runners.
 
 ## Rules
 
@@ -134,28 +140,7 @@ The action runs on GitHub-hosted runners. It does not need a self-hosted runner 
 
 ## Scoring
 
-Each rule returns one status:
-
-- `pass`: full weight.
-- `warn`: half weight.
-- `fail`: zero.
-- `skip`: excluded from the total.
-
-The score is the weighted average across all evaluated rules, rounded to an integer. The report shows the score per category, so a high total score cannot hide a weak security section.
-
-## Development
-
-```bash
-pnpm install
-pnpm dev .
-pnpm test
-pnpm typecheck
-pnpm lint
-pnpm build
-node dist/cli.js .
-```
-
-The CLI is built with tsup. Tests use Vitest. `dist/cli.js` is committed because the GitHub Action runs that bundle directly. Run `pnpm build` before committing changes that affect the CLI.
+Each rule returns `pass` (full weight), `warn` (half weight), `fail` (zero) or `skip` (excluded). The final score is the weighted average across evaluated rules, rounded to an integer. The report also shows the score per category, so a high total cannot hide a weak security section.
 
 ## Architecture
 
@@ -164,7 +149,7 @@ src/
 ├── cli.ts              # argument parsing, exit codes
 ├── core/
 │   ├── fs.ts           # filesystem helpers
-│   ├── report.ts       # terminal, Markdown, and JSON reports
+│   ├── report.ts       # terminal, Markdown and JSON reports
 │   ├── scanner.ts      # runs rules and builds the report
 │   ├── score.ts        # weighted scoring
 │   └── types.ts        # rule and report contracts
@@ -176,14 +161,28 @@ src/
     └── tests/          # test files
 ```
 
-A rule is an object with `id`, `title`, `category`, `weight`, and `run(context)`. `run` returns a status and a list of findings. Adding a rule means dropping a file in `src/rules` and registering it in `src/rules/index.ts`.
+A rule is an object with `id`, `title`, `category`, `weight` and `run(context)`. `run` returns a status and a list of findings. Adding a rule means dropping a file in `src/rules` and registering it in `src/rules/index.ts`.
+
+## Development
+
+```bash
+pnpm install
+pnpm dev .
+pnpm test        # 37 tests
+pnpm typecheck
+pnpm lint
+pnpm build
+node dist/cli.js .
+```
+
+The CLI is bundled with tsup and tested with Vitest. `dist/cli.js` is committed because the GitHub Action runs that bundle directly; run `pnpm build` before committing changes that affect the CLI.
 
 ## Roadmap
 
 - Badge endpoint with the latest score.
 - `.prodready.yml` config to disable rules or change weights.
 - Deeper Python support (`pyproject.toml`, pytest, pip-audit).
-- Optional checks for health endpoints, backups, and SBOMs.
+- Optional checks for health endpoints, backups and SBOMs.
 
 ## License
 
