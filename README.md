@@ -194,7 +194,7 @@ src/
     └── tests/          # test files and package.json script checks
 ```
 
-A rule is an object with `id`, `title`, `category`, `weight` and `run(context)`. `run` returns a status and a list of findings. Adding a rule means dropping a file in `src/rules` and registering it in `src/rules/index.ts`.
+A rule is an object with `id`, `title`, `category`, `weight` and `run(context)`. `run` returns a status and a list of findings. Adding a rule means dropping a file in `src/rules` and registering it in `src/rules/index.ts`. See [CONTRIBUTING.md](CONTRIBUTING.md) for the full workflow.
 
 ## Development
 

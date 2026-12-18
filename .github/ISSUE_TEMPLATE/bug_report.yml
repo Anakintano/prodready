@@ -1,0 +1,45 @@
+name: Bug report
+description: Something is broken or produces a wrong result.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Please do not paste secrets or the contents of your `.env` files.
+  - type: input
+    id: version
+    attributes:
+      label: ProdReady version
+      description: Output of `prodready --version` (or the Action tag you use).
+      placeholder: "0.2.0"
+    validations:
+      required: true
+  - type: input
+    id: command
+    attributes:
+      label: Command
+      description: The exact command you ran.
+      placeholder: "prodready . --format json"
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Include the full output or the relevant part of it.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: OS and Node.js version.
+      placeholder: "Ubuntu 24.04, Node 22.14.0"
+    validations:
+      required: true

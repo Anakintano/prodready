@@ -1,0 +1,40 @@
+name: Rule request
+description: Suggest a new production-readiness check or an improvement to an existing rule.
+labels: ["enhancement"]
+body:
+  - type: input
+    id: rule
+    attributes:
+      label: Rule or area
+      description: Existing rule ID (e.g. `security/secrets`) or the area the new rule would cover.
+      placeholder: "operate/healthcheck"
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does it catch?
+      description: What production incident or gap would this rule prevent?
+    validations:
+      required: true
+  - type: textarea
+    id: detection
+    attributes:
+      label: How could it be detected?
+      description: Files, config keys or patterns that would indicate the problem. Keep in mind ProdReady is a static audit.
+    validations:
+      required: true
+  - type: dropdown
+    id: ecosystems
+    attributes:
+      label: Ecosystems affected
+      multiple: true
+      options:
+        - Node.js
+        - Python
+        - Rust
+        - Go
+        - Ruby
+        - PHP
+        - .NET
+        - Language-agnostic
