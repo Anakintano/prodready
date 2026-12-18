@@ -7389,7 +7389,7 @@ var package_default = {
     url: "https://github.com/hearty22/prodready/issues"
   },
   bin: {
-    prodready: "./dist/cli.js"
+    prodready: "dist/cli.js"
   },
   files: [
     "dist"
