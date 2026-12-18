@@ -1,18 +1,19 @@
-import { join } from "node:path";
-
-import { readText } from "../../core/fs";
+import { getScanFs } from "../../core/fs";
 import type { Rule } from "../../core/types";
 
-const CANDIDATES = ["SECURITY.md", "security.md", ".github/SECURITY.md"];
+const CANDIDATES = ["SECURITY.md", "security.md", ".github/SECURITY.md", "docs/SECURITY.md"];
 
 export const securityPolicyRule: Rule = {
   id: "security/policy",
   title: "Security policy",
   category: "security",
   weight: 6,
-  async run({ root }) {
+  async run(context) {
+    const fs = await getScanFs(context);
+
     for (const candidate of CANDIDATES) {
-      if ((await readText(join(root, candidate))) !== undefined) {
+      const content = await fs.readText(candidate);
+      if (content !== undefined && content.trim().length > 0) {
         return { status: "pass", findings: [] };
       }
     }

@@ -1,0 +1,161 @@
+import { execFile } from "node:child_process";
+import { chmod, copyFile, mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { promisify } from "node:util";
+
+import { afterEach, describe, expect, it } from "vitest";
+
+import { runCli } from "../src/cli";
+import { compileIgnoreMatcher, createScanFs, toPosixPath } from "../src/core/fs";
+
+const execFileAsync = promisify(execFile);
+const directories: string[] = [];
+
+async function makeRepo(files: Record<string, string>): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), "prodready-cli-"));
+  directories.push(root);
+
+  for (const [file, content] of Object.entries(files)) {
+    const fullPath = join(root, file);
+    await mkdir(dirname(fullPath), { recursive: true });
+    await writeFile(fullPath, content, "utf8");
+  }
+
+  return root;
+}
+
+function captureIo(): {
+  out: string[];
+  err: string[];
+  stdout(msg: string): void;
+  stderr(msg: string): void;
+} {
+  const out: string[] = [];
+  const err: string[] = [];
+  return {
+    out,
+    err,
+    stdout: (msg) => out.push(msg),
+    stderr: (msg) => err.push(msg),
+  };
+}
+
+afterEach(async () => {
+  await Promise.all(
+    directories.splice(0).map(async (directory) => {
+      await chmod(join(directory, "unreadable"), 0o755).catch(() => undefined);
+      await rm(directory, { recursive: true, force: true });
+    }),
+  );
+});
+
+describe("filesystem helpers & ignore matching", () => {
+  it("normalizes Windows paths and matches ignore globs", () => {
+    expect(toPosixPath("packages\\api\\Dockerfile")).toBe("packages/api/Dockerfile");
+    const isIgnored = compileIgnoreMatcher(["fixtures/**", "**/*.snap", "legacy\\service"]);
+    expect(isIgnored("fixtures/aws-key.ts")).toBe(true);
+    expect(isIgnored("tests/__snapshots__/ui.snap")).toBe(true);
+    expect(isIgnored("legacy/service/index.ts")).toBe(true);
+    expect(isIgnored("src/index.ts")).toBe(false);
+  });
+
+  it("records readdir permission errors instead of silently returning clean", async () => {
+    if (process.platform === "win32" || process.getuid?.() === 0) return;
+
+    const root = await makeRepo({
+      "src/index.ts": "export const ok = true;\n",
+      "unreadable/.env": "SECRET=123\n",
+    });
+    await chmod(join(root, "unreadable"), 0o000);
+
+    const fs = await createScanFs(root);
+    expect(fs.fsErrors.length).toBeGreaterThan(0);
+    expect(fs.fsErrors[0]).toMatchObject({ path: "unreadable", operation: "readdir" });
+  });
+});
+
+describe("CLI & .prodready.yml configuration", () => {
+  it("exits with code 2 when target path does not exist or is a file", async () => {
+    const missingIo = captureIo();
+    const missingCode = await runCli(["/tmp/prodready-definitely-missing-path"], missingIo);
+    expect(missingCode).toBe(2);
+    expect(missingIo.err.join("\n")).toContain("path does not exist");
+
+    const root = await makeRepo({ "file.txt": "hello" });
+    const fileIo = captureIo();
+    const fileCode = await runCli([join(root, "file.txt")], fileIo);
+    expect(fileCode).toBe(2);
+    expect(fileIo.err.join("\n")).toContain("not a directory");
+  });
+
+  it("applies .prodready.yml rule overrides, ignore globs, and failUnder", async () => {
+    const fakeAwsKey = ["AKIA", "IOSFODNN7EXAMPLE"].join("");
+    const root = await makeRepo({
+      "README.md": `# Service\n\n${"Documentation ".repeat(25)}\n`,
+      "pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
+      ".github/workflows/ci.yml":
+        "jobs:\n  ci:\n    steps:\n      - run: pnpm audit\n      - run: pnpm test\n",
+      ".github/dependabot.yml": "version: 2\n",
+      "tests/app.test.ts": "test('ok', () => expect(1).toBe(1));\n",
+      "fixtures/fake-secret.ts": `export const k = "${fakeAwsKey}";\n`,
+      ".prodready.yml": [
+        "failUnder: 95",
+        "ignore:",
+        '  - "fixtures/**"',
+        "rules:",
+        "  docs/license: off",
+        "  security/policy:",
+        "    enabled: false",
+      ].join("\n"),
+    });
+
+    const io = captureIo();
+    const exitCode = await runCli([root, "--format", "json"], io);
+    expect(exitCode).toBe(0);
+
+    const parsed = JSON.parse(io.out.join("\n")) as {
+      score: number;
+      incomplete: boolean;
+      results: Array<{ ruleId: string; status: string }>;
+    };
+
+    expect(parsed.score).toBe(100);
+    expect(parsed.incomplete).toBe(false);
+    expect(parsed.results.find((r) => r.ruleId === "docs/license")?.status).toBe("skip");
+    expect(parsed.results.find((r) => r.ruleId === "security/policy")?.status).toBe("skip");
+    expect(parsed.results.find((r) => r.ruleId === "security/secrets")?.status).toBe("pass");
+  });
+
+  it("fails with exit code 2 on unknown rule IDs in .prodready.yml", async () => {
+    const root = await makeRepo({
+      ".prodready.yml": "rules:\n  security/not-a-real-rule: off\n",
+    });
+
+    const io = captureIo();
+    const code = await runCli([root], io);
+    expect(code).toBe(2);
+    expect(io.err.join("\n")).toContain('Unknown rule "security/not-a-real-rule"');
+  });
+
+  it("runs dist/cli.js standalone outside the repository without node_modules", async () => {
+    const isolatedDir = await mkdtemp(join(tmpdir(), "prodready-standalone-"));
+    directories.push(isolatedDir);
+
+    const standaloneCli = join(isolatedDir, "cli.js");
+    await copyFile(resolve("dist/cli.js"), standaloneCli);
+
+    const { stdout } = await execFileAsync(process.execPath, [
+      standaloneCli,
+      resolve("."),
+      "--format",
+      "json",
+      "--fail-under",
+      "95",
+    ]);
+
+    const report = JSON.parse(stdout) as { score: number; incomplete: boolean };
+    expect(report.score).toBe(100);
+    expect(report.incomplete).toBe(false);
+  });
+});

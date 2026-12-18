@@ -1,6 +1,6 @@
-import { join } from "node:path";
+import { basename } from "node:path";
 
-import { listFiles, readText } from "../../core/fs";
+import { getScanFs } from "../../core/fs";
 import type { Finding, Rule } from "../../core/types";
 
 const PATTERNS = [
@@ -20,21 +20,31 @@ const SKIP_EXTENSIONS = new Set([
   ".jpeg",
   ".jpg",
   ".lock",
+  ".lockb",
   ".map",
   ".pdf",
   ".png",
   ".svg",
   ".webp",
+  ".woff",
+  ".woff2",
   ".zip",
 ]);
 
 const SKIP_FILES = new Set([
   "pnpm-lock.yaml",
   "package-lock.json",
+  "npm-shrinkwrap.json",
   "yarn.lock",
   "bun.lock",
+  "bun.lockb",
   "Cargo.lock",
   "go.sum",
+  "poetry.lock",
+  "uv.lock",
+  "Pipfile.lock",
+  "composer.lock",
+  "Gemfile.lock",
 ]);
 
 export const secretsRule: Rule = {
@@ -42,20 +52,23 @@ export const secretsRule: Rule = {
   title: "No obvious secrets",
   category: "security",
   weight: 12,
-  async run({ root }) {
-    const files = await listFiles(root);
+  async run(context) {
+    const fs = await getScanFs(context);
     const findings: Finding[] = [];
 
-    for (const file of files) {
-      if (SKIP_FILES.has(file)) continue;
+    for (const file of fs.files) {
+      const name = basename(file);
+      if (SKIP_FILES.has(name)) continue;
       if (file.endsWith(".example") || file.endsWith(".sample") || file.endsWith(".template")) {
         continue;
       }
 
-      const extension = file.slice(file.lastIndexOf("."));
-      if (SKIP_EXTENSIONS.has(extension)) continue;
+      const dotIndex = name.lastIndexOf(".");
+      if (dotIndex !== -1 && SKIP_EXTENSIONS.has(name.slice(dotIndex).toLowerCase())) {
+        continue;
+      }
 
-      const content = await readText(join(root, file));
+      const content = await fs.readText(file);
       if (!content) continue;
 
       for (const pattern of PATTERNS) {
@@ -74,6 +87,20 @@ export const secretsRule: Rule = {
 
     if (findings.length > 0) {
       return { status: "fail", findings };
+    }
+
+    if (fs.fsErrors.length > 0) {
+      return {
+        status: "warn",
+        findings: [
+          {
+            severity: "warning",
+            message: `Secret scan incomplete: ${fs.fsErrors.length} path(s) could not be read.`,
+            path: fs.fsErrors[0]?.path,
+            fix: "Fix file or directory permissions so ProdReady can inspect the entire repository.",
+          },
+        ],
+      };
     }
 
     return { status: "pass", findings: [] };

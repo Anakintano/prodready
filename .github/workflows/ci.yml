@@ -10,7 +10,11 @@ permissions:
 
 jobs:
   validate:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v6
@@ -19,8 +23,34 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm audit --audit-level high
+      - if: matrix.os == 'ubuntu-latest'
+        run: pnpm audit --audit-level high
       - run: pnpm typecheck
       - run: pnpm lint
       - run: pnpm test
       - run: pnpm build
+      - name: Ensure committed bundle is up to date
+        if: matrix.os == 'ubuntu-latest'
+        run: git diff --exit-code -- dist/cli.js
+      - name: Self-audit repository
+        run: node dist/cli.js . --fail-under 95
+
+  action-smoke:
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test composite GitHub Action
+        id: audit
+        uses: ./
+        with:
+          fail-under: 95
+          comment: "false"
+      - name: Verify Action outputs
+        shell: bash
+        env:
+          SCORE: ${{ steps.audit.outputs.score }}
+          REPORT_PATH: ${{ steps.audit.outputs.report-path }}
+        run: |
+          test -n "$SCORE" && [ "$SCORE" -ge 95 ]
+          test -s "$REPORT_PATH"

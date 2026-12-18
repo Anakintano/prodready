@@ -8,7 +8,17 @@ const STATUS_ICON: Record<RuleStatus, string> = {
 };
 
 export function renderTerminal(report: Report, version: string): string {
-  const lines = [`ProdReady v${version}`, report.root, ""];
+  const lines = [`ProdReady v${version}`, report.root];
+
+  if (report.incomplete && report.fsErrors && report.fsErrors.length > 0) {
+    const sample = report.fsErrors
+      .slice(0, 3)
+      .map((err) => err.path)
+      .join(", ");
+    lines.push(`! Incomplete scan: ${report.fsErrors.length} unreadable path(s) (${sample})`);
+  }
+
+  lines.push("");
 
   for (const category of report.categories) {
     lines.push(`${categoryIcon(category)} ${category.label.padEnd(10)} ${formatScore(category)}`);
@@ -43,9 +53,20 @@ export function renderMarkdown(report: Report, version: string): string {
     "",
     `**Score: ${report.score}/100** · ${report.counts.pass} passed · ${report.counts.warn} warnings · ${report.counts.fail} failed · ${report.counts.skip} skipped`,
     "",
-    "| Category | Score |",
-    "| --- | ---: |",
   ];
+
+  if (report.incomplete && report.fsErrors && report.fsErrors.length > 0) {
+    const sample = report.fsErrors
+      .slice(0, 3)
+      .map((err) => `\`${err.path}\``)
+      .join(", ");
+    lines.push(
+      `> **Warning:** Incomplete scan — ${report.fsErrors.length} path(s) could not be read (${sample}).`,
+      "",
+    );
+  }
+
+  lines.push("| Category | Score |", "| --- | ---: |");
 
   for (const category of report.categories) {
     const score =

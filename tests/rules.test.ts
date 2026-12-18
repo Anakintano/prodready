@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -16,6 +16,7 @@ import { securityPolicyRule } from "../src/rules/security/policy";
 import { secretsRule } from "../src/rules/security/secrets";
 import { updatesRule } from "../src/rules/security/updates";
 import { testsRule } from "../src/rules/tests/tests";
+import type { ScanFs } from "../src/core/types";
 
 const directories: string[] = [];
 
@@ -34,7 +35,10 @@ async function makeRepo(files: Record<string, string>): Promise<string> {
 
 afterEach(async () => {
   await Promise.all(
-    directories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })),
+    directories.splice(0).map(async (directory) => {
+      await chmod(directory, 0o755).catch(() => undefined);
+      await rm(directory, { recursive: true, force: true });
+    }),
   );
 });
 
@@ -64,18 +68,35 @@ describe("licenseRule", () => {
 
 describe("lockfileRule", () => {
   it("passes with one lockfile", async () => {
-    const root = await makeRepo({ "pnpm-lock.yaml": "" });
+    const root = await makeRepo({ "pnpm-lock.yaml": "lockfileVersion: '9.0'" });
     await expect(lockfileRule.run({ root })).resolves.toMatchObject({ status: "pass" });
   });
 
-  it("warns with multiple lockfiles", async () => {
+  it("warns with multiple lockfiles in the same ecosystem", async () => {
     const root = await makeRepo({ "pnpm-lock.yaml": "", "package-lock.json": "{}" });
     await expect(lockfileRule.run({ root })).resolves.toMatchObject({ status: "warn" });
   });
 
-  it("detects lockfiles from other ecosystems", async () => {
-    const root = await makeRepo({ "Cargo.lock": "" });
+  it("passes on polyglot repositories with lockfiles from different ecosystems", async () => {
+    const root = await makeRepo({ "pnpm-lock.yaml": "", "Cargo.lock": "", "go.sum": "" });
     await expect(lockfileRule.run({ root })).resolves.toMatchObject({ status: "pass" });
+  });
+
+  it("passes on multi-service repositories with nested lockfiles", async () => {
+    const root = await makeRepo({
+      "frontend/pnpm-lock.yaml": "",
+      "backend/uv.lock": "",
+    });
+    await expect(lockfileRule.run({ root })).resolves.toMatchObject({ status: "pass" });
+  });
+
+  it("warns when a Node workspace contains stray nested Node lockfiles", async () => {
+    const root = await makeRepo({
+      "pnpm-workspace.yaml": "packages:\n  - packages/*\n",
+      "pnpm-lock.yaml": "",
+      "packages/web/package-lock.json": "{}",
+    });
+    await expect(lockfileRule.run({ root })).resolves.toMatchObject({ status: "warn" });
   });
 });
 
@@ -93,19 +114,103 @@ describe("ciRule", () => {
     });
     await expect(ciRule.run({ root })).resolves.toMatchObject({ status: "warn" });
   });
+
+  it("does not false-pass on YAML comments, shell comments, or disabled jobs", async () => {
+    const root = await makeRepo({
+      ".github/workflows/ci.yml": [
+        "name: test pipeline",
+        "# pnpm test",
+        "jobs:",
+        "  disabled:",
+        "    if: false",
+        "    steps:",
+        "      - run: pnpm test",
+        "  build:",
+        "    steps:",
+        "      - run: |",
+        "          # vitest run",
+        "          pnpm build",
+      ].join("\n"),
+    });
+    await expect(ciRule.run({ root })).resolves.toMatchObject({ status: "warn" });
+  });
+
+  it("warns when test failures are ignored via continue-on-error or || true", async () => {
+    const root = await makeRepo({
+      ".github/workflows/ci.yml": "jobs:\n  test:\n    steps:\n      - run: pnpm test || true\n",
+    });
+    await expect(ciRule.run({ root })).resolves.toMatchObject({ status: "warn" });
+  });
+
+  it("supports GitLab CI, CircleCI, Azure Pipelines, and Bitbucket Pipelines", async () => {
+    const gitlab = await makeRepo({
+      ".gitlab-ci.yml": ".template:\n  script: pytest\ntest_job:\n  script:\n    - pytest\n",
+    });
+    await expect(ciRule.run({ root: gitlab })).resolves.toMatchObject({ status: "pass" });
+
+    const circle = await makeRepo({
+      ".circleci/config.yml":
+        "version: 2.1\njobs:\n  test:\n    steps:\n      - checkout\n      - run:\n          command: cargo test\n",
+    });
+    await expect(ciRule.run({ root: circle })).resolves.toMatchObject({ status: "pass" });
+
+    const azure = await makeRepo({
+      "azure-pipelines.yml": "steps:\n  - script: go test ./...\n",
+    });
+    await expect(ciRule.run({ root: azure })).resolves.toMatchObject({ status: "pass" });
+
+    const bitbucket = await makeRepo({
+      "bitbucket-pipelines.yml":
+        "pipelines:\n  default:\n    - step:\n        script:\n          - pnpm test\n",
+    });
+    await expect(ciRule.run({ root: bitbucket })).resolves.toMatchObject({ status: "pass" });
+  });
+
+  it("fails on broken YAML syntax in CI workflow", async () => {
+    const root = await makeRepo({
+      ".github/workflows/ci.yml": "jobs:\n  test: [\n",
+    });
+    await expect(ciRule.run({ root })).resolves.toMatchObject({ status: "fail" });
+  });
 });
 
 describe("testsRule", () => {
-  it("passes when test files exist", async () => {
-    const root = await makeRepo({ "src/example.test.ts": "" });
+  it("passes when test files contain real test cases", async () => {
+    const root = await makeRepo({
+      "src/example.test.ts":
+        "import { it, expect } from 'vitest';\nit('works', () => expect(1).toBe(1));\n",
+    });
     await expect(testsRule.run({ root })).resolves.toMatchObject({ status: "pass" });
   });
 
-  it("detects inline Rust tests", async () => {
+  it("fails when test files are empty or only contain comments", async () => {
     const root = await makeRepo({
+      "src/example.test.ts": "// TODO: write tests later\n",
+    });
+    await expect(testsRule.run({ root })).resolves.toMatchObject({ status: "fail" });
+  });
+
+  it("warns when package.json uses npm's placeholder test script", async () => {
+    const root = await makeRepo({
+      "package.json": JSON.stringify({
+        name: "demo",
+        scripts: { test: 'echo "Error: no test specified" && exit 1' },
+      }),
+      "src/example.test.ts": "test('works', () => expect(true).toBe(true));\n",
+    });
+    await expect(testsRule.run({ root })).resolves.toMatchObject({ status: "warn" });
+  });
+
+  it("detects inline Rust tests and Go *_test.go files", async () => {
+    const rust = await makeRepo({
       "src/lib.rs": "#[cfg(test)]\nmod tests {\n  #[test]\n  fn works() {}\n}\n",
     });
-    await expect(testsRule.run({ root })).resolves.toMatchObject({ status: "pass" });
+    await expect(testsRule.run({ root: rust })).resolves.toMatchObject({ status: "pass" });
+
+    const go = await makeRepo({
+      "pkg/math_test.go": 'package math\nimport "testing"\nfunc TestAdd(t *testing.T) {}\n',
+    });
+    await expect(testsRule.run({ root: go })).resolves.toMatchObject({ status: "pass" });
   });
 
   it("detects pytest functions", async () => {
@@ -114,13 +219,13 @@ describe("testsRule", () => {
   });
 
   it("fails without test files", async () => {
-    const root = await makeRepo({ "src/index.ts": "" });
+    const root = await makeRepo({ "src/index.ts": "export const value = 1;\n" });
     await expect(testsRule.run({ root })).resolves.toMatchObject({ status: "fail" });
   });
 });
 
 describe("dockerfileRule", () => {
-  it("passes with a multi-stage build and a non-root user", async () => {
+  it("passes with a multi-stage build and a non-root user in the final stage", async () => {
     const root = await makeRepo({
       Dockerfile: [
         "FROM node:22 AS build",
@@ -128,6 +233,44 @@ describe("dockerfileRule", () => {
         "FROM node:22",
         "COPY --from=build /app/dist ./dist",
         "USER node",
+        'CMD ["node", "dist/cli.js"]',
+      ].join("\n"),
+    });
+    await expect(dockerfileRule.run({ root })).resolves.toMatchObject({ status: "pass" });
+  });
+
+  it("fails if non-root USER is only set in an earlier build stage", async () => {
+    const root = await makeRepo({
+      Dockerfile: [
+        "FROM node:22 AS build",
+        "USER node",
+        "RUN pnpm build",
+        "FROM node:22",
+        "COPY --from=build /app/dist ./dist",
+        'CMD ["node", "dist/cli.js"]',
+      ].join("\n"),
+    });
+    await expect(dockerfileRule.run({ root })).resolves.toMatchObject({ status: "fail" });
+  });
+
+  it("fails if final stage sets USER 0 or reverts to USER root", async () => {
+    const rootUid0 = await makeRepo({
+      Dockerfile: "FROM node:22 AS build\nFROM node:22\nUSER 0:0\n",
+    });
+    await expect(dockerfileRule.run({ root: rootUid0 })).resolves.toMatchObject({ status: "fail" });
+
+    const reverted = await makeRepo({
+      Dockerfile: "FROM node:22 AS build\nFROM node:22\nUSER node\nUSER root\n",
+    });
+    await expect(dockerfileRule.run({ root: reverted })).resolves.toMatchObject({ status: "fail" });
+  });
+
+  it("passes when final stage inherits non-root USER from an earlier stage alias", async () => {
+    const root = await makeRepo({
+      Dockerfile: [
+        "FROM node:22 AS base",
+        "USER node",
+        "FROM base",
         'CMD ["node", "dist/cli.js"]',
       ].join("\n"),
     });
@@ -170,9 +313,22 @@ describe("envFilesRule", () => {
     await expect(envFilesRule.run({ root })).resolves.toMatchObject({ status: "fail" });
   });
 
-  it("fails when a nested .env file is committed", async () => {
-    const root = await makeRepo({ "backend/.env": "SECRET=value" });
+  it("fails when a nested .env.production.local file is committed", async () => {
+    const root = await makeRepo({ "backend/.env.production.local": "SECRET=value" });
     await expect(envFilesRule.run({ root })).resolves.toMatchObject({ status: "fail" });
+  });
+
+  it("warns instead of passing when a directory could not be read", async () => {
+    const fakeFs: ScanFs = {
+      root: "/tmp/incomplete",
+      files: [],
+      fsErrors: [{ path: "restricted", operation: "readdir", code: "EACCES", message: "denied" }],
+      readText: async () => undefined,
+      pathExists: async () => false,
+    };
+    await expect(envFilesRule.run({ root: "/tmp/incomplete", fs: fakeFs })).resolves.toMatchObject({
+      status: "warn",
+    });
   });
 });
 
@@ -194,8 +350,16 @@ describe("dockerignoreRule", () => {
     await expect(dockerignoreRule.run({ root })).resolves.toMatchObject({ status: "pass" });
   });
 
-  it("fails with a Dockerfile and no .dockerignore", async () => {
-    const root = await makeRepo({ Dockerfile: "FROM node:22" });
+  it("passes for nested service Dockerfile with service-local .dockerignore", async () => {
+    const root = await makeRepo({
+      "services/api/Dockerfile": "FROM node:22",
+      "services/api/.dockerignore": "node_modules",
+    });
+    await expect(dockerignoreRule.run({ root })).resolves.toMatchObject({ status: "pass" });
+  });
+
+  it("fails with a nested Dockerfile and no .dockerignore", async () => {
+    const root = await makeRepo({ "services/api/Dockerfile": "FROM node:22" });
     await expect(dockerignoreRule.run({ root })).resolves.toMatchObject({ status: "fail" });
   });
 
@@ -212,18 +376,57 @@ describe("secretsRule", () => {
     await expect(secretsRule.run({ root })).resolves.toMatchObject({ status: "fail" });
   });
 
-  it("passes when no secret pattern matches", async () => {
+  it("passes when no secret pattern matches and scan is complete", async () => {
     const root = await makeRepo({ "src/config.ts": "export const name = 'demo';" });
     await expect(secretsRule.run({ root })).resolves.toMatchObject({ status: "pass" });
+  });
+
+  it("warns instead of passing when unreadable files make the scan incomplete", async () => {
+    const fakeFs: ScanFs = {
+      root: "/tmp/incomplete",
+      files: ["src/secret.ts"],
+      fsErrors: [
+        { path: "src/secret.ts", operation: "readFile", code: "EACCES", message: "denied" },
+      ],
+      readText: async () => undefined,
+      pathExists: async () => true,
+    };
+    await expect(secretsRule.run({ root: "/tmp/incomplete", fs: fakeFs })).resolves.toMatchObject({
+      status: "warn",
+    });
   });
 });
 
 describe("dependencyAuditRule", () => {
-  it("passes when CI runs an audit", async () => {
+  it("passes when CI runs an audit command", async () => {
     const root = await makeRepo({
       ".github/workflows/ci.yml": "steps:\n  - run: pnpm audit --audit-level high\n",
     });
     await expect(dependencyAuditRule.run({ root })).resolves.toMatchObject({ status: "pass" });
+  });
+
+  it("passes when CI uses an official audit action", async () => {
+    const root = await makeRepo({
+      ".github/workflows/security.yml":
+        "jobs:\n  review:\n    steps:\n      - uses: actions/dependency-review-action@v4\n",
+    });
+    await expect(dependencyAuditRule.run({ root })).resolves.toMatchObject({ status: "pass" });
+  });
+
+  it("does not false-pass on commented-out audit commands", async () => {
+    const root = await makeRepo({
+      ".github/workflows/ci.yml":
+        "jobs:\n  build:\n    steps:\n      - run: |\n          # pnpm audit\n          pnpm test\n",
+    });
+    await expect(dependencyAuditRule.run({ root })).resolves.toMatchObject({ status: "fail" });
+  });
+
+  it("warns when audit errors are ignored", async () => {
+    const root = await makeRepo({
+      ".github/workflows/ci.yml":
+        "jobs:\n  audit:\n    steps:\n      - run: pnpm audit\n        continue-on-error: true\n",
+    });
+    await expect(dependencyAuditRule.run({ root })).resolves.toMatchObject({ status: "warn" });
   });
 
   it("fails when CI does not run an audit", async () => {

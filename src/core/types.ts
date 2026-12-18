@@ -25,8 +25,24 @@ export interface RuleOutcome {
   findings: Finding[];
 }
 
+export interface FsError {
+  path: string;
+  operation: "readdir" | "readFile" | "stat";
+  code?: string;
+  message: string;
+}
+
+export interface ScanFs {
+  root: string;
+  files: string[];
+  fsErrors: FsError[];
+  readText(relPath: string): Promise<string | undefined>;
+  pathExists(relPath: string): Promise<boolean>;
+}
+
 export interface ScanContext {
   root: string;
+  fs?: ScanFs;
 }
 
 export interface Rule {
@@ -35,6 +51,17 @@ export interface Rule {
   category: Category;
   weight: number;
   run(context: ScanContext): RuleOutcome | Promise<RuleOutcome>;
+}
+
+export interface RuleOverride {
+  enabled?: boolean;
+  weight?: number;
+}
+
+export interface ProdReadyConfig {
+  failUnder?: number;
+  ignore?: string[];
+  rules?: Record<string, RuleOverride>;
 }
 
 export interface RuleResult {
@@ -65,6 +92,8 @@ export interface ReportCounts {
 export interface Report {
   root: string;
   score: number;
+  incomplete?: boolean;
+  fsErrors?: FsError[];
   categories: CategoryScore[];
   results: RuleResult[];
   counts: ReportCounts;

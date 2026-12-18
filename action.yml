@@ -9,6 +9,10 @@ inputs:
     description: Path to the repository to audit.
     required: false
     default: "."
+  config:
+    description: Optional path to a .prodready.yml configuration file.
+    required: false
+    default: ""
   fail-under:
     description: Exit with code 1 when the score is below this value.
     required: false
@@ -17,6 +21,13 @@ inputs:
     description: Post or update a pull request comment with the report.
     required: false
     default: "true"
+outputs:
+  score:
+    description: Production-readiness score (0-100).
+    value: ${{ steps.run.outputs.score }}
+  report-path:
+    description: Path to the generated Markdown report.
+    value: ${{ steps.run.outputs.report_path }}
 runs:
   using: composite
   steps:
@@ -29,34 +40,65 @@ runs:
       shell: bash
       env:
         INPUT_PATH: ${{ inputs.path }}
+        INPUT_CONFIG: ${{ inputs.config }}
         INPUT_FAIL_UNDER: ${{ inputs['fail-under'] }}
       run: |
         set +e
+        report_file="${RUNNER_TEMP:-/tmp}/prodready-report.md"
         args=("$INPUT_PATH" --format markdown)
+        if [ -n "$INPUT_CONFIG" ]; then
+          args+=(--config "$INPUT_CONFIG")
+        fi
         if [ -n "$INPUT_FAIL_UNDER" ]; then
           args+=(--fail-under "$INPUT_FAIL_UNDER")
         fi
-        node "$GITHUB_ACTION_PATH/dist/cli.js" "${args[@]}" | tee prodready-report.md
-        echo "exit_code=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+        node "$GITHUB_ACTION_PATH/dist/cli.js" "${args[@]}" | tee "$report_file"
+        cli_exit=${PIPESTATUS[0]}
+        if [ "$cli_exit" -eq 2 ]; then
+          exit 2
+        fi
+        score=$(sed -n 's/.*\*\*Score: \([0-9][0-9]*\)\/100\*\*.*/\1/p' "$report_file" | head -n 1)
+        {
+          echo "exit_code=$cli_exit"
+          echo "report_path=$report_file"
+          echo "score=$score"
+        } >> "$GITHUB_OUTPUT"
         exit 0
     - name: Comment on pull request
       if: ${{ inputs.comment == 'true' && github.event_name == 'pull_request' }}
       uses: actions/github-script@v7
+      env:
+        REPORT_PATH: ${{ steps.run.outputs.report_path }}
       with:
         github-token: ${{ github.token }}
         script: |
           const fs = require("node:fs");
           const marker = "<!-- prodready-report -->";
-          const report = fs.readFileSync("prodready-report.md", "utf8");
+          const report = fs.readFileSync(process.env.REPORT_PATH, "utf8");
           const body = `${marker}\n${report}`;
           const { owner, repo } = context.repo;
           const issue_number = context.issue.number;
-          const comments = await github.rest.issues.listComments({ owner, repo, issue_number });
-          const existing = comments.data.find((comment) => comment.body?.includes(marker));
-          if (existing) {
-            await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
-          } else {
-            await github.rest.issues.createComment({ owner, repo, issue_number, body });
+          try {
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner,
+              repo,
+              issue_number,
+              per_page: 100,
+            });
+            const existing = comments.find((comment) => comment.body?.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+            } else {
+              await github.rest.issues.createComment({ owner, repo, issue_number, body });
+            }
+          } catch (error) {
+            if (error && error.status === 403) {
+              core.warning(
+                "Skipping PR comment: token lacks pull-requests:write permission (common on fork pull requests).",
+              );
+            } else {
+              throw error;
+            }
           }
     - name: Enforce score
       if: ${{ steps.run.outputs.exit_code != '0' }}

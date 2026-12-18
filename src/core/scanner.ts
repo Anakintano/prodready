@@ -1,17 +1,63 @@
-import { scoreResults } from "./score";
-import type { Report, Rule, RuleResult } from "./types";
+import { stat } from "node:fs/promises";
 
-export async function scan(root: string, rules: Rule[]): Promise<Report> {
+import { createScanFs, validateRootDirectory } from "./fs";
+import { scoreResults } from "./score";
+import type { ProdReadyConfig, Report, Rule, RuleResult, ScanContext } from "./types";
+
+export interface ScanOptions {
+  config?: ProdReadyConfig;
+  strictRoot?: boolean;
+}
+
+export async function scan(
+  root: string,
+  rules: Rule[],
+  options: ScanOptions = {},
+): Promise<Report> {
+  if (options.strictRoot) {
+    await validateRootDirectory(root);
+  }
+
+  const context: ScanContext = { root };
+  const rootExists = await stat(root)
+    .then((stats) => stats.isDirectory())
+    .catch(() => false);
+
+  if (rootExists) {
+    context.fs = await createScanFs(root, { ignore: options.config?.ignore });
+  }
+
   const results: RuleResult[] = [];
+  const ruleOverrides = options.config?.rules;
 
   for (const rule of rules) {
-    try {
-      const outcome = await rule.run({ root });
+    const override = ruleOverrides?.[rule.id];
+    const weight = override?.weight ?? rule.weight;
+
+    if (override?.enabled === false) {
       results.push({
         ruleId: rule.id,
         title: rule.title,
         category: rule.category,
-        weight: rule.weight,
+        weight,
+        status: "skip",
+        findings: [
+          {
+            severity: "info",
+            message: "Rule disabled by configuration.",
+          },
+        ],
+      });
+      continue;
+    }
+
+    try {
+      const outcome = await rule.run(context);
+      results.push({
+        ruleId: rule.id,
+        title: rule.title,
+        category: rule.category,
+        weight,
         status: outcome.status,
         findings: outcome.findings,
       });
@@ -20,7 +66,7 @@ export async function scan(root: string, rules: Rule[]): Promise<Report> {
         ruleId: rule.id,
         title: rule.title,
         category: rule.category,
-        weight: rule.weight,
+        weight,
         status: "fail",
         findings: [
           {
@@ -32,8 +78,12 @@ export async function scan(root: string, rules: Rule[]): Promise<Report> {
     }
   }
 
+  const fsErrors = context.fs?.fsErrors ?? [];
+
   return {
     root,
+    incomplete: fsErrors.length > 0,
+    fsErrors,
     ...scoreResults(results),
     results,
     generatedAt: new Date().toISOString(),

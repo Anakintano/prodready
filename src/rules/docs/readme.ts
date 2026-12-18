@@ -1,6 +1,4 @@
-import { join } from "node:path";
-
-import { readText } from "../../core/fs";
+import { getScanFs } from "../../core/fs";
 import type { Rule } from "../../core/types";
 
 const CANDIDATES = ["README.md", "README.markdown", "readme.md"];
@@ -10,9 +8,11 @@ export const readmeRule: Rule = {
   title: "README has content",
   category: "docs",
   weight: 8,
-  async run({ root }) {
+  async run(context) {
+    const fs = await getScanFs(context);
+
     for (const candidate of CANDIDATES) {
-      const content = await readText(join(root, candidate));
+      const content = await fs.readText(candidate);
       if (!content) continue;
 
       if (content.trim().length < 200) {
@@ -29,7 +29,7 @@ export const readmeRule: Rule = {
         };
       }
 
-      if (!/^#\s+/m.test(content)) {
+      if (!/^#\s+|<h1[\s>]/im.test(content)) {
         return {
           status: "warn",
           findings: [

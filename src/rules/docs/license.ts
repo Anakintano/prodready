@@ -1,6 +1,4 @@
-import { join } from "node:path";
-
-import { readText } from "../../core/fs";
+import { getScanFs } from "../../core/fs";
 import type { Rule } from "../../core/types";
 
 const CANDIDATES = ["LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING", "COPYING.md"];
@@ -10,9 +8,12 @@ export const licenseRule: Rule = {
   title: "License file",
   category: "docs",
   weight: 4,
-  async run({ root }) {
+  async run(context) {
+    const fs = await getScanFs(context);
+
     for (const candidate of CANDIDATES) {
-      if ((await readText(join(root, candidate))) !== undefined) {
+      const content = await fs.readText(candidate);
+      if (content !== undefined && content.trim().length > 0) {
         return { status: "pass", findings: [] };
       }
     }

@@ -12,6 +12,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: hearty22/prodready@main
+      - uses: hearty22/prodready@v0
         with:
           fail-under: 80

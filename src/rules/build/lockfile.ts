@@ -1,37 +1,43 @@
-import { join } from "node:path";
+import { basename, posix } from "node:path";
 
-import { pathExists } from "../../core/fs";
-import type { Rule } from "../../core/types";
+import { getScanFs } from "../../core/fs";
+import type { Finding, Rule } from "../../core/types";
 
-const CANDIDATES = [
-  "pnpm-lock.yaml",
-  "package-lock.json",
-  "yarn.lock",
-  "bun.lock",
-  "bun.lockb",
-  "Cargo.lock",
-  "go.sum",
-  "composer.lock",
-  "Gemfile.lock",
-  "poetry.lock",
-  "uv.lock",
-  "Pipfile.lock",
-  "packages.lock.json",
-  "paket.lock",
-];
+const LOCKFILE_ECOSYSTEMS: Record<string, string> = {
+  "pnpm-lock.yaml": "node",
+  "package-lock.json": "node",
+  "npm-shrinkwrap.json": "node",
+  "yarn.lock": "node",
+  "bun.lock": "node",
+  "bun.lockb": "node",
+  "Cargo.lock": "rust",
+  "go.sum": "go",
+  "composer.lock": "php",
+  "Gemfile.lock": "ruby",
+  "poetry.lock": "python",
+  "uv.lock": "python",
+  "Pipfile.lock": "python",
+  "pdm.lock": "python",
+  "packages.lock.json": "dotnet",
+  "paket.lock": "dotnet",
+};
 
 export const lockfileRule: Rule = {
   id: "build/lockfile",
   title: "Dependency lockfile",
   category: "build",
   weight: 8,
-  async run({ root }) {
-    const found: string[] = [];
-    for (const candidate of CANDIDATES) {
-      if (await pathExists(join(root, candidate))) found.push(candidate);
-    }
+  async run(context) {
+    const fs = await getScanFs(context);
+    const lockfiles = fs.files
+      .map((file) => {
+        const ecosystem = LOCKFILE_ECOSYSTEMS[basename(file)];
+        if (!ecosystem) return undefined;
+        return { file, dir: posix.dirname(file), ecosystem };
+      })
+      .filter((entry): entry is NonNullable<typeof entry> => entry !== undefined);
 
-    if (found.length === 0) {
+    if (lockfiles.length === 0) {
       return {
         status: "fail",
         findings: [
@@ -44,19 +50,64 @@ export const lockfileRule: Rule = {
       };
     }
 
-    if (found.length > 1) {
-      return {
-        status: "warn",
-        findings: [
-          {
-            severity: "warning",
-            message: `Multiple lockfiles found: ${found.join(", ")}.`,
-            fix: "Keep one lockfile and remove the others.",
-          },
-        ],
-      };
+    const findings: Finding[] = [];
+    const byDirAndEcosystem = new Map<string, string[]>();
+
+    for (const entry of lockfiles) {
+      const key = `${entry.dir}::${entry.ecosystem}`;
+      const bucket = byDirAndEcosystem.get(key) ?? [];
+      bucket.push(entry.file);
+      byDirAndEcosystem.set(key, bucket);
+    }
+
+    for (const [key, group] of byDirAndEcosystem) {
+      if (group.length > 1) {
+        const [dir, ecosystem] = key.split("::");
+        const location = dir === "." ? "repository root" : dir;
+        findings.push({
+          severity: "warning",
+          message: `Multiple ${ecosystem} lockfiles in ${location}: ${group.join(", ")}.`,
+          path: group[0],
+          fix: `Keep one ${ecosystem} lockfile in ${location} and remove the others.`,
+        });
+      }
+    }
+
+    const hasRootNodeLock = lockfiles.some(
+      (entry) => entry.dir === "." && entry.ecosystem === "node",
+    );
+    const nestedNodeLocks = lockfiles.filter(
+      (entry) => entry.dir !== "." && entry.ecosystem === "node",
+    );
+
+    if (hasRootNodeLock && nestedNodeLocks.length > 0 && (await hasNodeWorkspace(fs))) {
+      findings.push({
+        severity: "warning",
+        message: `Nested Node lockfile(s) inside workspace: ${nestedNodeLocks.map((item) => item.file).join(", ")}.`,
+        path: nestedNodeLocks[0]?.file,
+        fix: "Remove nested lockfiles so the workspace uses the root lockfile.",
+      });
+    }
+
+    if (findings.length > 0) {
+      return { status: "warn", findings };
     }
 
     return { status: "pass", findings: [] };
   },
 };
+
+async function hasNodeWorkspace(fs: {
+  pathExists(relPath: string): Promise<boolean>;
+  readText(relPath: string): Promise<string | undefined>;
+}): Promise<boolean> {
+  if (await fs.pathExists("pnpm-workspace.yaml")) return true;
+  const pkgText = await fs.readText("package.json");
+  if (!pkgText) return false;
+  try {
+    const pkg = JSON.parse(pkgText) as { workspaces?: unknown };
+    return Boolean(pkg.workspaces);
+  } catch {
+    return false;
+  }
+}
