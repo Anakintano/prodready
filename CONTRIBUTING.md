@@ -30,6 +30,14 @@ git diff --exit-code -- dist/cli.js   # the committed bundle must be up to date
 
 `dist/cli.js` is committed because the GitHub Action executes it directly. If you change anything under `src/` (or `package.json`), rebuild it with `pnpm build` and include it in your commit.
 
+## Where to start
+
+- Add or improve a rule: [Adding a rule](#adding-a-rule)
+- Improve test coverage: `tests/`
+- Fix docs or examples: `README.md`, `examples/prodready.yml`
+
+Small fixes (typos, docs) do not need an issue first; for anything else see [Please discuss first](#please-discuss-first).
+
 ## Adding a rule
 
 Rules are the extension point of the project:
