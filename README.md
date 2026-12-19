@@ -80,7 +80,7 @@ rules:
     weight: 20
 ```
 
-Disabled rules appear in the report as `skip` (`Rule disabled by configuration.`) so exclusions stay visible in pull request reviews while their weight is excluded from the score.
+Disabled rules appear in the report as `skip` (`Rule disabled by configuration.`) so exclusions stay visible in pull request reviews while their weight is excluded from the score. The CLI flag `--fail-under` overrides `failUnder` from the config, and invalid configs (unknown options or rule IDs) exit with code 2.
 
 ### Sample output
 
