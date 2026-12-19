@@ -75,3 +75,13 @@ chore: rebuild bundle
 - Keep each PR focused on one change.
 - Describe what changed and why, and link the related issue when there is one.
 - Make sure the checklist in the PR template is complete.
+
+## Working with AI agents
+
+Agents can pick up an issue like any other contributor. To keep their PRs reviewable:
+
+- The issue is the spec: include acceptance criteria before labeling it.
+- Run the checks above and commit the rebuilt bundle.
+- Open a draft PR and wait for a maintainer review. Agents do not merge their own work.
+
+See [AGENTS.md](AGENTS.md) for repository-specific agent instructions.

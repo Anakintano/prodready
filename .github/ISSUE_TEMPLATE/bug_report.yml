@@ -35,6 +35,14 @@ body:
       description: Include the full output or the relevant part of it.
     validations:
       required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Definition of done
+      description: What should be true once this is fixed? (optional)
+      placeholder: "tests covering both cases, README updated, bundle rebuilt"
+    validations:
+      required: false
   - type: input
     id: environment
     attributes:

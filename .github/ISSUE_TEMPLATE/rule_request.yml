@@ -24,6 +24,18 @@ body:
       description: Files, config keys or patterns that would indicate the problem. Keep in mind ProdReady is a static audit.
     validations:
       required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: What should be true when this is done? Include tests, docs and bundle rebuild expectations.
+      placeholder: |
+        - [ ] rule registered in src/rules/index.ts
+        - [ ] tests for pass and fail
+        - [ ] README table updated
+        - [ ] pnpm build run and dist/cli.js committed
+    validations:
+      required: true
   - type: dropdown
     id: ecosystems
     attributes:
