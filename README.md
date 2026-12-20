@@ -150,7 +150,7 @@ jobs:
 | `score`        | output | Computed production-readiness score (`0`–`100`).                |
 | `report-path`  | output | Path to the generated Markdown report file.                     |
 
-The Action runs the standalone `dist/cli.js` bundle on Node 22, posts or updates a PR comment (gracefully downgrading to a warning on fork PRs without `pull-requests: write`), and exits non-zero when the score is below `fail-under`.
+The Action runs the standalone `dist/cli.js` bundle on Node 22, posts or updates a PR comment (gracefully downgrading to a warning on fork PRs without `pull-requests: write`), and exits non-zero when the score is below `fail-under`. The Markdown report also appears in the workflow run summary, even on pushes or with `comment: false`.
 
 ## Rules
 
