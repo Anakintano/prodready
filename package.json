@@ -1,6 +1,6 @@
 {
   "name": "@hearty22/prodready",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Audit repositories for production readiness.",
   "type": "module",
   "author": "Facundo Escalante",
