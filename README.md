@@ -85,34 +85,35 @@ Disabled rules appear in the report as `skip` (`Rule disabled by configuration.`
 ### Sample output
 
 ```text
-ProdReady v0.1.0
-/home/facundo/projects/example-service
+ProdReady v<version>
+/path/to/example-service
 
-✓ Build       20/20  (100%)
-✓ Tests       16/16  (100%)
-✗ Security    22/42  (52%)
-- Operate      n/a    (no rules)
-✓ Docs        12/12  (100%)
+✓ Build        20/20  (100%)
+✓ Tests        16/16  (100%)
+✗ Security     22/42  (52%)
+- Operate      n/a      (no rules)
+✓ Docs         12/12  (100%)
 
-✓ Build
-    Dependency lockfile
-    CI workflow
-    Automated tests
-    No obvious secrets
-    No committed env files
-- Operate
-    Docker build context
-    Dockerfile hardening
-✗ Security
-    Dependency audit in CI
-        No active dependency audit step found in CI.
-        fix: Run pnpm audit, npm audit, pip-audit, cargo audit, govulncheck, or dependency-review-action in CI.
-    Security policy
-        No SECURITY.md found.
-        fix: Add a security policy with a private reporting channel.
-    Dependency updates
-        No automated dependency update config found.
-        fix: Add Dependabot or Renovate to keep dependencies current.
+✓ README has content
+✓ License file
+✓ Dependency lockfile
+✓ CI workflow
+- Docker build context
+    No Dockerfile found; .dockerignore check skipped.
+✓ Automated tests
+- Dockerfile hardening
+    No Dockerfile found; image checks skipped.
+✓ No obvious secrets
+✗ Dependency audit in CI
+    No active dependency audit step found in CI.
+    fix: Run pnpm audit, npm audit, pip-audit, cargo audit, govulncheck, or dependency-review-action in CI.
+✗ Security policy
+    No SECURITY.md found.
+    fix: Add a security policy with a private reporting channel.
+✓ No committed env files
+✗ Dependency updates
+    No automated dependency update config found.
+    fix: Add Dependabot or Renovate to keep dependencies current.
 
 Score: 78/100
 7 passed, 0 warnings, 3 failed, 2 skipped
