@@ -67,6 +67,14 @@ describe("licenseRule", () => {
 });
 
 describe("lockfileRule", () => {
+  it.each(["deno.lock", "mix.lock", "pubspec.lock", "gradle.lockfile", "Podfile.lock"])(
+    "recognizes a nested %s",
+    async (file) => {
+      const root = await makeRepo({ [`service/${file}`]: "" });
+      await expect(lockfileRule.run({ root })).resolves.toMatchObject({ status: "pass" });
+    },
+  );
+
   it("passes with one lockfile", async () => {
     const root = await makeRepo({ "pnpm-lock.yaml": "lockfileVersion: '9.0'" });
     await expect(lockfileRule.run({ root })).resolves.toMatchObject({ status: "pass" });

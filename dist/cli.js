@@ -8461,6 +8461,11 @@ var LOCKFILE_ECOSYSTEMS = {
   "Pipfile.lock": "python",
   "pdm.lock": "python",
   "packages.lock.json": "dotnet",
+  "deno.lock": "deno",
+  "mix.lock": "elixir",
+  "pubspec.lock": "dart",
+  "gradle.lockfile": "gradle",
+  "Podfile.lock": "cocoapods",
   "paket.lock": "dotnet"
 };
 var lockfileRule = {
